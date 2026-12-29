@@ -29,6 +29,12 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build
 
+      - name: Upload windows build
+        uses: actions/upload-artifact@v7
+        with:
+          name: CtrStudio-Latest-windows-x64
+          path: CTR Studio/bin/Release/net6.0
+
   build-linux:
     runs-on: ubuntu-latest
 
@@ -56,3 +62,44 @@ jobs:
         with:
           name: CtrStudio-Latest-linux-x64
           path: CTR Studio/bin/Release/net6.0/linux-x64
+
+  release:
+    if: github.event_name == 'push'
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+
+    steps:
+      - name: Download windows build
+        uses: actions/download-artifact@v8
+        with:
+          name: CtrStudio-Latest-windows-x64
+          path: net6.0
+
+      - name: Download linux build
+        uses: actions/download-artifact@v8
+        with:
+          name: CtrStudio-Latest-linux-x64
+          path: linux-x64
+
+      - name: Package builds
+        run: |
+          zip -qr CtrStudio-Latest.zip net6.0
+          chmod +x "linux-x64/CTR Studio"
+          tar -czf CtrStudio-Linux-x64.tar.gz -C linux-x64 .
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Continue the 1.0.N numbering of the existing tags
+          last=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/1.0." --jq '.[].ref' \
+            | sed -n 's|^refs/tags/1\.0\.\([0-9]\+\)$|\1|p' | sort -n | tail -n 1)
+          tag="1.0.$(( ${last:-0} + 1 ))"
+          gh release create "$tag" CtrStudio-Latest.zip --draft --target "$GITHUB_SHA" --title "CTR Studio $tag" --generate-notes
+          gh release upload "$tag" CtrStudio-Linux-x64.tar.gz
+          gh release edit "$tag" --draft=false --latest
